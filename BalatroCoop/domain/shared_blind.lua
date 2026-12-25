@@ -40,6 +40,8 @@ function SB.reset()
 	SB.partner_blind = {} -- round -> partner's blind state (disabled, chips)
 	SB.ended_round = nil -- vanilla end_round already ran for this round
 	SB.end_deferred = false
+	SB.final = nil -- our totals when the blind ended here, repeated to the partner
+	SB.final_sent_at = 0
 	SB.force = nil -- { round, played }: our turn, whatever else says, until we play
 	SB.stuck_since = nil -- both idle and nobody's turn since then
 	SB.state_stuck_since = nil -- our own game sitting in DRAW_TO_HAND with nothing queued
@@ -222,6 +224,12 @@ function SB.apply_partner_score()
 		SB.applied_round = round
 		SB.applied = 0
 	end
+	-- One count-up at a time: a second one would start from a half-counted
+	-- score and then be overwritten by the end of the first, losing its points.
+	-- What came in meanwhile stays in the report and is added next time.
+	if (SB.ease_pending or 0) > 0 then
+		return
+	end
 	local r = SB.reports[round]
 	if not r then
 		return
@@ -326,6 +334,37 @@ function SB.send_report(hand)
 	COOP.TEAM.my_mult = 0
 end
 
+-- The blind is over on our side, so the heartbeat stops. The partner may still
+-- miss our last points (a lost report) and would be left short on a blind we
+-- beat: keep repeating our final totals until the next blind.
+local FINAL_EVERY = 2
+
+local function remember_final(own)
+	SB.final = {
+		round = SB.round(),
+		hands_left = my_hands_left(),
+		played = G.GAME.current_round.hands_played or 0,
+		total = math.floor(own),
+		turn = 0,
+	}
+	SB.final_sent_at = 0 -- send now
+end
+
+local function repeat_final()
+	if not SB.final then
+		return
+	end
+	if SB.final.round ~= SB.round() then
+		SB.final = nil
+		return
+	end
+	local now = G.TIMERS.REAL
+	if now - SB.final_sent_at >= FINAL_EVERY then
+		SB.final_sent_at = now
+		COOP.send('ready_blind', SB.final)
+	end
+end
+
 -- Everything the partner scored in the current blind so far.
 function SB.partner_round_total()
 	local r = SB.reports and SB.reports[SB.round()]
@@ -393,11 +432,13 @@ end
 -- Per frame ---------------------------------------------------------------
 
 local function end_blind()
+	remember_final(SB.own_score())
 	G.STATE = G.STATES.NEW_ROUND
 	G.STATE_COMPLETE = false
 end
 
 function SB.update()
+	repeat_final()
 	if not in_blind() then
 		return
 	end
@@ -513,8 +554,10 @@ function SB.after_hand_scored()
 
 	if SB.team_beat_blind() then
 		SB.celebrate()
+		remember_final(own)
 		G.STATE = G.STATES.NEW_ROUND
 	elseif my_hands_left() < 1 and SB.partner_done() then
+		remember_final(own)
 		G.STATE = G.STATES.NEW_ROUND -- nobody has hands left: run is lost
 	else
 		-- even with 0 hands left: draw back up and watch the partner play
@@ -582,7 +625,11 @@ function SB.install_hooks()
 				return
 			end
 			-- The partner's last points are still easing into G.GAME.chips:
-			-- decide once they are in (queued behind that ease).
+			-- decide once they are in (queued behind that ease). Points that came
+			-- in during that ease are not applied yet: add them first.
+			if in_blind() then
+				SB.apply_partner_score()
+			end
 			if in_blind() and (SB.ease_pending or 0) > 0 then
 				if not SB.end_deferred then -- one deferred call, not one per frame
 					SB.end_deferred = true
