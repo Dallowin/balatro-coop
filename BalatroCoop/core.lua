@@ -121,9 +121,12 @@ function COOP.calculate(self, context)
 			return { message = localize('k_saved_ex'), saved = 'ph_mr_bones', colour = G.C.RED }
 		end
 	end
-	if COOP.is_active() and COOP.MODES.on('resonance') then
-		return COOP.SYN.calculate(context)
+	local cards = COOP.CARDS and COOP.CARDS.calculate and COOP.CARDS.calculate(context) or nil
+	local resonance = COOP.is_active() and COOP.MODES.on('resonance') and COOP.SYN.calculate(context) or nil
+	if cards and resonance then
+		cards.extra = resonance -- both at once: Steamodded scores 'extra' as a further effect
 	end
+	return cards or resonance
 end
 
 function COOP.popup(text, colour, queued)
@@ -395,10 +398,26 @@ local function valid(name, params)
 	return true
 end
 
+-- JSON has no infinity or NaN: one such number (a score past the largest the
+-- game can hold) would fail the whole packet and lose every message in it.
+local MAX_NUMBER = 1e308
+
+function COOP.finite(n)
+	if n ~= n then
+		return 0
+	end
+	return math.max(-MAX_NUMBER, math.min(MAX_NUMBER, n))
+end
+
 function COOP.send(name, params)
 	if not valid(name, params) then
 		sendWarnMessage('dropping invalid message ' .. tostring(name), COOP.id)
 		return
+	end
+	for k, v in pairs(params) do
+		if type(v) == 'number' then
+			params[k] = COOP.finite(v)
+		end
 	end
 	COOP.outbox[#COOP.outbox + 1] = { n = name, p = params }
 end
@@ -562,6 +581,7 @@ local function start_pending_run()
 	COOP.TEAM.reset()
 	COOP.CONS.reset()
 	COOP.SOCIAL.reset()
+	COOP.CARDS.pending_chips = 0 -- Mirror chips left over from the last run
 	-- keep COOP.inbox: the partner's run may already be sending
 	COOP.in_run = true
 	COOP.result_sent = false

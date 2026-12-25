@@ -774,8 +774,10 @@ pack('pack_mega', 1, 5, 2, 9, 0.25)
 
 -- Mod-wide scoring: Bulwark from the partner's hand -------------------------------
 
-COOP.calculate = function(self, context)
-	if context.joker_main and COOP.is_active() then
+-- Called from COOP.calculate (core.lua). Steamodded scores mods with
+-- main_scoring, once per hand after the jokers; they never get joker_main.
+function CC.calculate(context)
+	if context.main_scoring and not context.retrigger_joker and COOP.is_active() then
 		-- Union jokers of the partner, Bulwark cards in the partner's hand,
 		-- Mirror chips the partner sent
 		local m = CC.union_mult and CC.union_mult() or 0

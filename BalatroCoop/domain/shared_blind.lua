@@ -28,7 +28,8 @@ local SB = COOP.SB
 COOP.BLIND_MULT = 1.75
 
 function SB.reset()
-	-- reports[round] = { total, hands_left, played, ready, last_hand }
+	-- reports[round] = { total, reported, hands_left, played, ready, last_hand }
+	-- total may run ahead of reported: it includes the live HUD total
 	SB.reports = {}
 	SB.applied = 0
 	SB.applied_round = nil
@@ -286,6 +287,7 @@ function SB.on_partner_ready(round, hands_left, played, total, turn)
 	r.hands_left = hands_left
 	r.played = math.max(r.played, played or 0)
 	r.total = math.max(r.total, total or 0)
+	r.reported = math.max(r.reported or 0, total or 0)
 end
 
 -- The partner's hand total shows on their HUD (streamed live, see
@@ -301,7 +303,7 @@ function SB.prelanding(hand_total)
 		SB.applied = 0
 	end
 	local r = report(round)
-	r.total = math.max(r.total, (SB.applied or 0) + math.floor(hand_total))
+	r.total = math.max(r.total, COOP.finite((SB.applied or 0) + math.floor(hand_total)))
 end
 
 function SB.on_partner_report(round, total, hands_left, hand, played)
@@ -309,9 +311,11 @@ function SB.on_partner_report(round, total, hands_left, hand, played)
 	COOP.PV.ht_recv = 0
 	local r = report(round)
 	if hand and hand ~= '' then
-		-- score of that single hand, for Chain
-		COOP.TEAM.partner_last_score = total - (r.total or 0)
+		-- score of that single hand, for Chain; not against r.total, which
+		-- already counts this hand from the live HUD (SB.prelanding)
+		COOP.TEAM.partner_last_score = math.max(total - (r.reported or 0), 0)
 	end
+	r.reported = math.max(r.reported or 0, total)
 	r.ready = true
 	r.total = math.max(r.total, total)
 	r.hands_left = hands_left
@@ -399,7 +403,11 @@ function SB.sync_blind()
 	if sig ~= SB.last_blind_sig or now - (SB.blind_sent_at or 0) >= 2 then
 		SB.last_blind_sig = sig
 		SB.blind_sent_at = now
-		COOP.send('blind_state', { round = SB.round(), disabled = G.GAME.blind.disabled and true or false, chips = G.GAME.blind.chips or 0 })
+		local chips = G.GAME.blind.chips or 0
+		if COOP.finite(chips) ~= chips then
+			chips = 0 -- endless past the number limit: 0 = not given, or the cap would lower theirs
+		end
+		COOP.send('blind_state', { round = SB.round(), disabled = G.GAME.blind.disabled and true or false, chips = chips })
 	end
 end
 
